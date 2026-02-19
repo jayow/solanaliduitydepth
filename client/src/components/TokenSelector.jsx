@@ -105,41 +105,6 @@ function TokenSelector({ label, selectedToken, onSelect, isSelected = false, onF
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Improved search function with better matching
-  const getSearchScore = (token, searchLower) => {
-    if (!token || !searchLower) return 0;
-    
-    const address = (token.address || token.mintAddress || token.mint || '').toLowerCase();
-    const symbol = (token.symbol || '').toLowerCase();
-    const name = (token.name || '').toLowerCase();
-    
-    let score = 0;
-    
-    // Exact matches get highest score
-    if (symbol === searchLower) score += 1000;
-    if (name === searchLower) score += 900;
-    if (address === searchLower) score += 800;
-    
-    // Starts with matches get high score
-    if (symbol.startsWith(searchLower)) score += 500;
-    if (name.startsWith(searchLower)) score += 400;
-    if (address.startsWith(searchLower)) score += 300;
-    
-    // Contains matches get lower score
-    if (symbol.includes(searchLower)) score += 100;
-    if (name.includes(searchLower)) score += 50;
-    if (address.includes(searchLower)) score += 10;
-    
-    // Word boundary matches (e.g., "usdc" matches "USD Coin")
-    const words = name.split(/\s+/);
-    words.forEach(word => {
-      if (word.startsWith(searchLower)) score += 200;
-      if (word.includes(searchLower)) score += 30;
-    });
-    
-    return score;
-  };
-
   // Use search results directly (already filtered and sorted by Jupiter's API)
   const filteredTokens = searchResults;
 

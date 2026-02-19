@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import LiquidityDepthChart from './components/LiquidityDepthChart';
 import LiquidityDepthTable from './components/LiquidityDepthTable';
-import TokenSelector from './components/TokenSelector';
+import SidebarPanel from './components/SidebarPanel';
 import './App.css';
 
 const API_BASE = '/api';
@@ -16,7 +16,6 @@ function App() {
   const [sellDepth, setSellDepth] = useState([]);
   const [baselinePrice, setBaselinePrice] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [loadingTokens, setLoadingTokens] = useState(false); // No longer loading tokens on startup
   const [error, setError] = useState(null);
   const [warning, setWarning] = useState(null); // Warning message from API
   const [viewMode, setViewMode] = useState('chart'); // 'table' or 'chart'
@@ -84,11 +83,6 @@ function App() {
     }
   };
 
-  // Removed automatic calculation on token selection
-  // User must manually click "Calculate" button to run liquidity depth calculation
-
-  // Removed fetchTokens - tokens are now searched on-demand as user types
-  
   const swapTokens = () => {
     const temp = inputToken;
     setInputToken(outputToken);
@@ -175,9 +169,7 @@ function App() {
       const sellWarning = sellResponse.data.warning;
       // Use the first warning found (they're usually the same)
       const apiWarning = buyWarning || sellWarning;
-      console.log('🔍 Checking for warnings:', { buyWarning, sellWarning, apiWarning });
       if (apiWarning) {
-        console.log('⚠️ Setting warning:', apiWarning);
         setWarning(apiWarning);
       } else {
         setWarning(null); // Clear warning if no warning in response
@@ -192,9 +184,6 @@ function App() {
       setBuyDepth(buyDepthData);
       setSellDepth(sellDepthData);
       setBaselinePrice(priceToUse);
-      
-      // Log final warning state for debugging (use apiWarning, not state)
-      console.log('✅ API warning extracted:', apiWarning);
       
       if (buyDepthData.length === 0 && sellDepthData.length === 0) {
         if (isUnsupported) {
@@ -266,104 +255,26 @@ function App() {
       </header>
 
       <main className="app-main">
-        {loadingTokens ? (
-          <div className="loading">
-            <div className="spinner"></div>
-            <p>Loading tokens...</p>
-          </div>
-        ) : (
-          <>
-            {inputToken && outputToken ? (
+        {inputToken && outputToken ? (
               <div className="main-content-layout">
-                <div className="sidebar-container">
-                  <div className="swap-card">
-                    <div className="token-selector-container">
-                    <TokenSelector
-                      label="Input Token"
-                      selectedToken={inputToken}
-                      onSelect={setInputToken}
-                      isSelected={focusedPanel === 'input'}
-                      onFocusChange={setFocusedPanel}
-                    />
-                    
-                    <div className="swap-button-wrapper">
-                      <button className="swap-button" onClick={swapTokens}>
-                        <span className="swap-button-inner">⇄</span>
-                      </button>
-                    </div>
-
-                    <TokenSelector
-                      label="Output Token"
-                      selectedToken={outputToken}
-                      onSelect={setOutputToken}
-                      isSelected={focusedPanel === 'output'}
-                      onFocusChange={setFocusedPanel}
-                    />
-                    </div>
-                  </div>
-                  {inputToken && outputToken && !loading && (
-                    <div className="calculate-button-container">
-                      <button 
-                        className="calculate-btn" 
-                        onClick={fetchLiquidityDepth}
-                        disabled={!inputToken || !outputToken}
-                        title="Calculate liquidity depth for selected tokens"
-                      >
-                        Calculate Liquidity Depth
-                      </button>
-                    </div>
-                  )}
-                  {loading && (
-                    <div className="loading">
-                      <div className="spinner"></div>
-                      <p>{statusMessage || 'Calculating liquidity depth...'}</p>
-                      <p className="loading-subtext">
-                        Time elapsed: <strong>{elapsedTime >= 60 ? `${Math.floor(elapsedTime / 60)}m ${elapsedTime % 60}s` : `${elapsedTime}s`}</strong> | This may take 10-30 seconds as we test multiple trade sizes...
-                      </p>
-                      <button 
-                        className="cancel-btn" 
-                        onClick={cancelCalculation}
-                      >
-                        Cancel Calculation
-                      </button>
-                    </div>
-                  )}
-                  {!loading && statusMessage && (
-                    <div className={`status-message ${
-                      jupiterStatus === 'connected' ? 'status-success' : 
-                      jupiterStatus === 'rate_limited' ? 'status-error rate-limited' :
-                      jupiterStatus === 'error' ? 'status-error' : 
-                      'status-info'
-                    }`}>
-                      <span>{statusMessage}</span>
-                      {(jupiterStatus === 'error' || jupiterStatus === 'rate_limited') && (
-                        <button 
-                          className="retry-button" 
-                          onClick={checkJupiterStatus}
-                          title="Retry connection to Jupiter API"
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {!loading && warning && (
-                    <div className="warning-message" key="warning-display">
-                      <strong>⚠️ Warning:</strong> {warning}
-                    </div>
-                  )}
-                  {/* Debug: Show warning state */}
-                  {process.env.NODE_ENV === 'development' && (
-                    <div style={{ fontSize: '10px', color: '#666', padding: '4px' }}>
-                      Debug: warning={warning ? 'SET' : 'NULL'}, loading={loading ? 'YES' : 'NO'}
-                    </div>
-                  )}
-                  {!loading && error && (
-                    <div className="error-message">
-                      {error}
-                    </div>
-                  )}
-                </div>
+                <SidebarPanel
+                  inputToken={inputToken}
+                  outputToken={outputToken}
+                  setInputToken={setInputToken}
+                  setOutputToken={setOutputToken}
+                  focusedPanel={focusedPanel}
+                  setFocusedPanel={setFocusedPanel}
+                  swapTokens={swapTokens}
+                  loading={loading}
+                  statusMessage={statusMessage}
+                  elapsedTime={elapsedTime}
+                  cancelCalculation={cancelCalculation}
+                  fetchLiquidityDepth={fetchLiquidityDepth}
+                  jupiterStatus={jupiterStatus}
+                  checkJupiterStatus={checkJupiterStatus}
+                  warning={warning}
+                  error={error}
+                />
 
                 {!loading && (
                   <div className="liquidity-view-container">
@@ -402,79 +313,24 @@ function App() {
                 )}
               </div>
             ) : (
-              <div className="sidebar-container">
-                <div className="swap-card">
-                  <div className="token-selector-container">
-                    <TokenSelector
-                      label="Input Token"
-                      selectedToken={inputToken}
-                      onSelect={setInputToken}
-                      isSelected={focusedPanel === 'input'}
-                      onFocusChange={setFocusedPanel}
-                    />
-                    
-                    <div className="swap-button-wrapper">
-                      <button className="swap-button" onClick={swapTokens}>
-                        <span className="swap-button-inner">⇄</span>
-                      </button>
-                    </div>
-
-                    <TokenSelector
-                      label="Output Token"
-                      selectedToken={outputToken}
-                      onSelect={setOutputToken}
-                      isSelected={focusedPanel === 'output'}
-                      onFocusChange={setFocusedPanel}
-                    />
-                  </div>
-                </div>
-                {loading && (
-                  <div className="loading">
-                    <div className="spinner"></div>
-                    <p>{statusMessage || 'Calculating liquidity depth...'}</p>
-                    <p className="loading-subtext">
-                      ⏱️ Time elapsed: <strong>{elapsedTime >= 60 ? `${Math.floor(elapsedTime / 60)}m ${elapsedTime % 60}s` : `${elapsedTime}s`}</strong> | This may take 10-30 seconds as we test multiple trade sizes...
-                    </p>
-                    <button 
-                      className="cancel-btn" 
-                      onClick={cancelCalculation}
-                    >
-                      Cancel Calculation
-                    </button>
-                  </div>
-                )}
-                {!loading && statusMessage && (
-                  <div className={`status-message ${
-                    jupiterStatus === 'connected' ? 'status-success' : 
-                    jupiterStatus === 'rate_limited' ? 'status-error rate-limited' :
-                    jupiterStatus === 'error' ? 'status-error' : 
-                    'status-info'
-                  }`}>
-                    <span>{statusMessage}</span>
-                    {(jupiterStatus === 'error' || jupiterStatus === 'rate_limited') && (
-                      <button 
-                        className="retry-button" 
-                        onClick={checkJupiterStatus}
-                        title="Retry connection to Jupiter API"
-                      >
-                        🔄 Retry
-                      </button>
-                    )}
-                  </div>
-                )}
-                {!loading && warning && (
-                  <div className="warning-message">
-                    {warning}
-                  </div>
-                )}
-                {!loading && error && (
-                  <div className="error-message">
-                    {error}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
+              <SidebarPanel
+                inputToken={inputToken}
+                outputToken={outputToken}
+                setInputToken={setInputToken}
+                setOutputToken={setOutputToken}
+                focusedPanel={focusedPanel}
+                setFocusedPanel={setFocusedPanel}
+                swapTokens={swapTokens}
+                loading={loading}
+                statusMessage={statusMessage}
+                elapsedTime={elapsedTime}
+                cancelCalculation={cancelCalculation}
+                fetchLiquidityDepth={fetchLiquidityDepth}
+                jupiterStatus={jupiterStatus}
+                checkJupiterStatus={checkJupiterStatus}
+                warning={warning}
+                error={error}
+              />
         )}
       </main>
       

@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { formatCurrency, formatTokenAmount } from '../utils/format';
 import './LiquidityDepthTable.css';
 
 function LiquidityDepthTable({ buyDepth, sellDepth, inputToken, outputToken, baselinePrice }) {
@@ -10,11 +11,14 @@ function LiquidityDepthTable({ buyDepth, sellDepth, inputToken, outputToken, bas
     10000,      // $10K
     100000,     // $100K
     1000000,    // $1M
-    2000000,    // $2M (added to fill gap between $1M-$10M)
-    3000000,    // $3M (added to fill gap between $1M-$10M)
-    5000000,    // $5M (added to fill gap between $1M-$10M)
-    7000000,    // $7M (added to fill gap between $1M-$10M - captures liquidity cliffs)
-    8000000,    // $8M (added to fill gap between $1M-$10M)
+    2000000,    // $2M
+    3000000,    // $3M
+    4000000,    // $4M
+    5000000,    // $5M
+    6000000,    // $6M
+    7000000,    // $7M
+    8000000,    // $8M
+    9000000,    // $9M
     10000000,   // $10M
     15000000,   // $15M
     20000000,   // $20M
@@ -28,15 +32,10 @@ function LiquidityDepthTable({ buyDepth, sellDepth, inputToken, outputToken, bas
     // Use sell depth (selling inputToken to get outputToken)
     const depthToUse = sellDepth && sellDepth.length > 0 ? sellDepth : buyDepth;
     
-    // Debug: Log standard trade sizes to verify new sizes are loaded
-    console.log('📊 LiquidityDepthTable: standardTradeSizes =', standardTradeSizes.map(s => s >= 1e6 ? `$${s/1e6}M` : `$${s/1e3}K`));
-    
     if (!depthToUse || depthToUse.length === 0) {
       return [];
     }
     
-    console.log('📊 LiquidityDepthTable: Received', depthToUse.length, 'depth points from backend');
-
     // Get the best price (smallest trade) - reference for price impact
     const bestPrice = depthToUse[0]?.price || 0;
     if (bestPrice === 0) return [];
@@ -114,41 +113,10 @@ function LiquidityDepthTable({ buyDepth, sellDepth, inputToken, outputToken, bas
       });
     });
 
-    console.log(`📊 LiquidityDepthTable: Processed ${results.length} rows from ${standardTradeSizes.length} targets`);
-    if (results.length < standardTradeSizes.length) {
-      const foundSizes = results.map(r => r.tradeUsdValue);
-      const missingSizes = standardTradeSizes.filter(s => !foundSizes.some(f => Math.abs(f - s) < 1000));
-      console.warn(`⚠️ LiquidityDepthTable: Missing ${standardTradeSizes.length - results.length} sizes:`, missingSizes.map(s => s >= 1e6 ? `$${s/1e6}M` : `$${s/1e3}K`));
-    }
-    console.log('📊 LiquidityDepthTable: Results include sizes:', results.map(r => r.tradeUsdValue >= 1e6 ? `$${r.tradeUsdValue/1e6}M` : `$${r.tradeUsdValue/1e3}K`).join(', '));
-    
     return results;
   }, [buyDepth, sellDepth, inputToken, outputToken]);
 
-  const formatCurrency = (amount) => {
-    if (amount === undefined || amount === null || isNaN(amount)) return 'N/A';
-    if (amount >= 1_000_000_000) return `$${(amount / 1_000_000_000).toFixed(2)}B`;
-    if (amount >= 1_000_000) return `$${(amount / 1_000_000).toFixed(2)}M`;
-    if (amount >= 1_000) return `$${(amount / 1_000).toFixed(2)}K`;
-    return `$${amount.toFixed(2)}`;
-  };
 
-  const formatTokenAmount = (amount) => {
-    if (amount === undefined || amount === null || isNaN(amount)) return 'N/A';
-    if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(2)}B`;
-    if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(2)}M`;
-    if (amount >= 1_000) return `${(amount / 1_000).toFixed(2)}K`;
-    if (amount < 0.01) return amount.toFixed(4);
-    return amount.toFixed(2);
-  };
-
-  // Debug: Log what will be rendered
-  console.log(`📊 LiquidityDepthTable RENDER: tableData.length = ${tableData.length}`);
-  if (tableData.length > 0) {
-    console.log('📊 LiquidityDepthTable RENDER: First 3 rows:', tableData.slice(0, 3).map(r => `$${r.tradeUsdValue >= 1e6 ? r.tradeUsdValue/1e6 + 'M' : r.tradeUsdValue/1e3 + 'K'}`));
-    console.log('📊 LiquidityDepthTable RENDER: All sizes being rendered:', tableData.map(r => r.tradeUsdValue >= 1e6 ? `$${r.tradeUsdValue/1e6}M` : `$${r.tradeUsdValue/1e3}K`).join(', '));
-  }
-  
   if (!tableData.length) {
     return (
       <div className="no-data">

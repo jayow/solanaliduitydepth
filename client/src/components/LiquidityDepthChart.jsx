@@ -8,29 +8,12 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
+import { formatCurrency, formatTokenAmount } from '../utils/format';
 import './LiquidityDepthChart.css';
 
 function LiquidityDepthChart({ buyDepth, sellDepth, inputToken, outputToken }) {
   const [maxDisplayCap, setMaxDisplayCap] = useState(15); // Default 15% cap
   const [capInputValue, setCapInputValue] = useState('15'); // Local state for input field
-  // Format currency with K/M/B suffixes
-  const formatCurrency = (amount) => {
-    if (amount === undefined || amount === null || isNaN(amount)) return 'N/A';
-    if (amount >= 1_000_000_000) return `$${(amount / 1_000_000_000).toFixed(2)}B`;
-    if (amount >= 1_000_000) return `$${(amount / 1_000_000).toFixed(2)}M`;
-    if (amount >= 1_000) return `$${(amount / 1_000).toFixed(2)}K`;
-    return `$${amount.toFixed(2)}`;
-  };
-
-  // Format token amount with K/M/B suffixes
-  const formatTokenAmount = (amount) => {
-    if (amount === undefined || amount === null || isNaN(amount)) return 'N/A';
-    if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(2)}B`;
-    if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(2)}M`;
-    if (amount >= 1_000) return `${(amount / 1_000).toFixed(2)}K`;
-    if (amount < 0.01) return amount.toFixed(4);
-    return amount.toFixed(2);
-  };
 
   // Densify data by adding interpolated points between actual data points
   // This allows hovering at any position on the chart
