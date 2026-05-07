@@ -68,6 +68,35 @@
   padding: 0 24px;
 }
 
+.top-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 12px 0 16px 0;
+}
+
+.top-tab-btn {
+  background: transparent;
+  border: 1px solid #2a2b30;
+  color: #9aa4b2;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.top-tab-btn:hover {
+  border-color: #4DF5C7;
+  color: #e5e7eb;
+}
+
+.top-tab-btn.active {
+  background: #4DF5C7;
+  border-color: #4DF5C7;
+  color: #061018;
+}
+
 .token-count-info {
   display: flex;
   justify-content: space-between;

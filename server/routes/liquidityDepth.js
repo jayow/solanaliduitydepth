@@ -1,7 +1,13 @@
 import { Router } from 'express';
-import { calculateLiquidityDepth } from '../services/liquidityDepth.js';
+import { calculateLiquidityDepth, applyStablePairFlags } from '../services/liquidityDepth.js';
+import { STABLECOINS, USDC_MINT } from '../config/knownTokens.js';
 
 const router = Router();
+
+// Set of mints that should quote ~1:1 in USD value against each other. USDC plus
+// the curated stablecoin basket. Used to opt the live route into the stable-pair
+// outlier check (catches junk routes that the impact-based filters miss).
+const STABLE_MINTS = new Set([USDC_MINT, ...STABLECOINS.map(t => t.mint)]);
 
 router.get('/', async (req, res) => {
   try {
@@ -22,6 +28,13 @@ router.get('/', async (req, res) => {
     const result = await calculateLiquidityDepth(inputMint, outputMint, isBuyOrder);
     // Handle both old format (array) and new format (object with depthPoints, logs, errors)
     const depth = Array.isArray(result) ? result : (result.depthPoints || []);
+
+    // If both sides are stable-like, the output:input USD ratio should be ~1:1.
+    // Apply the shared helper so junk routes (e.g. USDS $20M → $17.26M USDC at
+    // 13.7% impact) get flagged here too, matching what the cron does.
+    if (STABLE_MINTS.has(inputMint) && STABLE_MINTS.has(outputMint)) {
+      applyStablePairFlags(depth);
+    }
     const debugLogs = result.logs || [];
     const debugErrors = result.errors || [];
     const warnings = result.warnings || [];

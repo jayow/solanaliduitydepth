@@ -9,24 +9,23 @@ import { dirname, join } from 'path';
 
 // Only load .env file if not in Vercel environment
 if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
-  // Load .env from root directory (parent of server directory) or server directory
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
-  const rootEnvPath = join(__dirname, '..', '.env');
   const serverEnvPath = join(__dirname, '.env');
+  const rootEnvPath = join(__dirname, '..', '.env');
 
-  // Try loading from server directory first (more reliable), then root as fallback
-  let result = dotenv.config({ path: serverEnvPath });
-  if (result.error) {
-    // Fallback: try loading from root directory
-    result = dotenv.config({ path: rootEnvPath });
-    if (result.error) {
-      console.warn(`⚠️  Could not load .env from ${serverEnvPath} or ${rootEnvPath}:`, result.error.message);
-    } else {
-      console.log(`✅ Loaded .env from ${rootEnvPath}`);
-    }
+  // Load both files. dotenv won't override already-set vars, so the first to load
+  // wins for conflicts. Server takes precedence; root fills in anything missing
+  // (e.g. SUPABASE_* lives in the root .env).
+  const loaded = [];
+  for (const path of [serverEnvPath, rootEnvPath]) {
+    const result = dotenv.config({ path });
+    if (!result.error) loaded.push(path);
+  }
+  if (loaded.length === 0) {
+    console.warn(`⚠️  Could not load .env from ${serverEnvPath} or ${rootEnvPath}`);
   } else {
-    console.log(`✅ Loaded .env from ${serverEnvPath}`);
+    console.log(`✅ Loaded .env from ${loaded.join(' + ')}`);
   }
 }
 
@@ -71,8 +70,28 @@ if (!JUPITER_API_KEY) {
   console.log(`✅ JUPITER_API_KEY loaded: ${JUPITER_API_KEY.slice(0, 8)}...`);
 }
 
-export const JUPITER_QUOTE_URL = 'https://api.jup.ag/swap/v1/quote';
+// === Jupiter API endpoints ===
+//
+// Jupiter consolidated Ultra (`ultra-api.jup.ag/order`) and Metis
+// (`api.jup.ag/swap/v1/quote`) into a unified Swap V2 endpoint at
+// `api.jup.ag/swap/v2/order`. Same request/response shape — including the
+// `excludeRouters`, `router`, `swapType`, and `priceImpactPct` fields.
+//
+// We hold two API keys:
+//   - JUPITER_SWAP_V2_API_KEY (`jup_api` env var): free Swap V2 key, the
+//     future-aligned endpoint. Quote-rate is restrictive at the free tier.
+//   - JUPITER_API_KEY: legacy Ultra key, paid tier with comfortable
+//     headroom. Still working; "remain available" per Jupiter's changelog.
+//
+// Strategy in quoteService.js: try V2 first (future-aligned), fall back to
+// Ultra on 429. Both endpoints accept identical params/responses, so code
+// paths downstream don't care which one served any given quote.
+export const JUPITER_QUOTE_URL = 'https://lite-api.jup.ag/swap/v1/quote'; // legacy V1 (unused)
+export const JUPITER_SWAP_V2_URL = 'https://api.jup.ag/swap/v2/order';
 export const JUPITER_ULTRA_API_URL = 'https://ultra-api.jup.ag/order';
+
+// Free V2 key (separate from the paid Ultra key)
+export const JUPITER_SWAP_V2_API_KEY = process.env.jup_api || process.env.JUPITER_SWAP_V2_API_KEY;
 export const JUPITER_TOKEN_URL = 'https://api.jup.ag/tokens/v1/all';
 
 // USD* mint address
