@@ -11,6 +11,7 @@ import quotesRouter from './routes/quotes.js';
 import liquidityDepthRouter from './routes/liquidityDepth.js';
 import healthRouter from './routes/health.js';
 import testRouter from './routes/test.js';
+import historyRouter from './routes/history.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -22,6 +23,7 @@ app.use(express.json());
 app.use('/api/tokens', tokensRouter);
 app.use('/api/quote', quotesRouter);
 app.use('/api/liquidity-depth', liquidityDepthRouter);
+app.use('/api/history', historyRouter);
 app.use('/api', testRouter);
 app.use(healthRouter);
 

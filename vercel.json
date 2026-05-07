@@ -4,6 +4,10 @@
   "outputDirectory": "client/dist",
   "rewrites": [
     {
+      "source": "/api/cron/:path*",
+      "destination": "/api/cron/liquidity-snapshot"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api"
     },
@@ -12,8 +16,24 @@
       "destination": "/index.html"
     }
   ],
+  "functions": {
+    "api/cron/liquidity-snapshot.js": {
+      "maxDuration": 60
+    }
+  },
+  "crons": [
+    { "path": "/api/cron/liquidity-snapshot?batch=0&size=1", "schedule": "0 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=1&size=1", "schedule": "3 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=2&size=1", "schedule": "6 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=3&size=1", "schedule": "9 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=4&size=1", "schedule": "12 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=5&size=1", "schedule": "15 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=6&size=1", "schedule": "18 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=7&size=1", "schedule": "21 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=8&size=1", "schedule": "24 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=9&size=1", "schedule": "27 * * * *" }
+  ],
   "env": {
     "NODE_TLS_REJECT_UNAUTHORIZED": "0"
   }
 }
-

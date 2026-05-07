@@ -1,0 +1,128 @@
+.history-view {
+  background: #121923;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  color: #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.history-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-token-row,
+.history-range-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.history-token-btn,
+.history-range-btn {
+  background: #1a1b1e;
+  border: 1px solid #2a2b30;
+  color: #9aa4b2;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.history-token-btn:hover,
+.history-range-btn:hover {
+  border-color: #3b82f6;
+  color: #e5e7eb;
+}
+
+.history-token-btn.active,
+.history-range-btn.active {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: white;
+}
+
+.history-token-meta {
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.history-token-meta .muted {
+  color: #6b7280;
+}
+
+.history-status {
+  padding: 32px 16px;
+  text-align: center;
+  color: #9aa4b2;
+  font-size: 13px;
+}
+
+.history-status.error {
+  color: #f87171;
+}
+
+.history-chart-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #e5e7eb;
+  margin: 0 0 4px 0;
+}
+
+.history-chart-help {
+  font-size: 12px;
+  color: #6b7280;
+  margin: 0 0 8px 0;
+}
+
+.history-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-control-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6b7280;
+  margin-right: 4px;
+}
+
+.history-control-spacer {
+  flex: 1;
+  min-width: 12px;
+}
+
+.history-token-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-token-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.history-token-btn:disabled:hover {
+  border-color: #2a2b30;
+  color: #9aa4b2;
+}
+
+.history-token-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #3f3f46;
+}

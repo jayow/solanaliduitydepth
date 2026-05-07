@@ -3,6 +3,117 @@ import { getTokenDecimals } from './tokenService.js';
 import { formatAmount, formatUSD } from '../utils/format.js';
 import { LARGE_AMOUNT_DELAY } from '../config.js';
 
+// Probe-and-fanout: a single $1M probe categorizes the token into a depth tier,
+// then we fan out a tier-appropriate grid. Each tier covers ~3 orders of magnitude
+// centered on where that tier's interesting liquidity lives. Sparser than the old
+// 19-point fixed grid (~6 calls vs 19) but each call lands somewhere informative
+// rather than dust-level for deep tokens or unrouteable for thin ones.
+const PROBE_USD = 1_000_000;
+const TIER_GRIDS = {
+  deep:      [1_000_000, 5_000_000, 20_000_000, 50_000_000, 100_000_000, 200_000_000],
+  mid:       [10_000, 100_000, 1_000_000, 5_000_000, 20_000_000, 50_000_000],
+  thin:      [1_000, 10_000, 100_000, 500_000, 1_000_000, 5_000_000],
+  very_thin: [100, 1_000, 10_000, 50_000, 100_000, 250_000],
+};
+
+// For pairs we know should produce ~1:1 USD-equivalent output (e.g. stable→USDC),
+// flag points where Jupiter's claimed price impact is INCONSISTENT with what the
+// output ratio implies. This catches actual API bugs (router returning a different
+// route quality than priceImpactPct says) without flagging real-but-poor routes
+// (Jupiter accurately reporting that a stable has thin liquidity at this size).
+//
+// Internally consistent example: claim=22%, output_ratio=0.78 → implied=22%, gap=0 → keep.
+// Bug example: claim=0.5%, output_ratio=0.45 → implied=55%, gap=54.5 → flag.
+//
+// Mutates `depthPoints` in place; returns flagged count.
+export function applyStablePairFlags(depthPoints) {
+  const MAX_INCONSISTENCY_PP = 5; // percentage points
+  let flagged = 0;
+  for (const p of depthPoints || []) {
+    if (p.flagged) continue;
+    if (!p.outputAmount || !p.tradeUsdValue) continue;
+    if (p.priceImpact == null || !Number.isFinite(p.priceImpact)) continue;
+    const ratio = p.outputAmount / p.tradeUsdValue;
+    const impliedImpactPct = Math.abs(1 - ratio) * 100;
+    const gap = Math.abs(p.priceImpact - impliedImpactPct);
+    if (gap > MAX_INCONSISTENCY_PP) {
+      p.flagged = true;
+      p.flagReason = `outlier (inconsistent): API priceImpact=${p.priceImpact.toFixed(2)}% but output ratio ${ratio.toFixed(3)} implies ${impliedImpactPct.toFixed(2)}% (gap ${gap.toFixed(1)}pp)`;
+      flagged++;
+    }
+  }
+  return flagged;
+}
+
+function pickTier(probeImpact) {
+  // probeImpact is in percent (e.g. 0.05 = 0.05%). null/undefined → assume thin.
+  if (probeImpact == null || !Number.isFinite(probeImpact)) return 'very_thin';
+  if (probeImpact < 0.1) return 'deep';
+  if (probeImpact < 2)   return 'mid';
+  if (probeImpact < 15)  return 'thin';
+  return 'very_thin';
+}
+
+// Extract the readable amounts and execution price from a Jupiter quote.
+// Returns null if the quote is malformed or produces a non-finite price.
+function unpackQuote(quote, isBuy, inputDecimals, outputDecimals) {
+  if (!quote?.outAmount || !quote?.inAmount) return null;
+  const inputAmountRaw = isBuy ? quote.outAmount : quote.inAmount;
+  const outputAmountRaw = isBuy ? quote.inAmount : quote.outAmount;
+  const inputAmountReadable = parseFloat(inputAmountRaw) / Math.pow(10, inputDecimals);
+  const outputAmountReadable = parseFloat(outputAmountRaw) / Math.pow(10, outputDecimals);
+  if (!Number.isFinite(inputAmountReadable) || inputAmountReadable <= 0) return null;
+  if (!Number.isFinite(outputAmountReadable) || outputAmountReadable <= 0) return null;
+  const price = outputAmountReadable / inputAmountReadable;
+  if (!Number.isFinite(price) || price <= 0 || price > 1e10) return null;
+  return { inputAmountRaw, outputAmountRaw, inputAmountReadable, outputAmountReadable, price };
+}
+
+// Compute price impact for a quote in a single, consistent way.
+// Always prefers Jupiter's priceImpactPct (matches what users see on jup.ag).
+// Falls back to the spot-vs-execution delta only when Jupiter doesn't provide one.
+// Returns { priceImpact, priceImpactSource } where source is 'jupiter' | 'fallback' | null.
+function computePriceImpact(quote, executionPrice, baselinePrice) {
+  if (quote?.priceImpactPct !== undefined && quote?.priceImpactPct !== null) {
+    const decimal = parseFloat(quote.priceImpactPct);
+    if (Number.isFinite(decimal)) {
+      return { priceImpact: Math.abs(decimal) * 100, priceImpactSource: 'jupiter' };
+    }
+  }
+  if (baselinePrice && baselinePrice > 0 && Number.isFinite(executionPrice) && executionPrice > 0) {
+    return {
+      priceImpact: Math.abs((executionPrice - baselinePrice) / baselinePrice) * 100,
+      priceImpactSource: 'fallback',
+    };
+  }
+  return { priceImpact: null, priceImpactSource: null };
+}
+
+// Flag points whose price impact is wildly inconsistent with their immediate
+// neighbors. Catches isolated single-point outliers (one trade size routes through
+// a junk venue while adjacent sizes route normally). We deliberately don't flag
+// trailing/consecutive high-impact points anymore — post wallet-hint fix, those
+// represent Jupiter accurately reporting that real liquidity has thinned out at
+// large sizes (the live UI shows the same numbers). Stable-pair internal
+// consistency is enforced separately by `applyStablePairFlags`.
+function flagOutliers(depthPoints) {
+  let flagged = 0;
+  for (let i = 1; i < depthPoints.length - 1; i++) {
+    const p = depthPoints[i];
+    if (p.priceImpact == null) continue;
+    const prev = depthPoints[i - 1];
+    const next = depthPoints[i + 1];
+    if (prev.priceImpact == null || next.priceImpact == null) continue;
+    const neighborMax = Math.max(prev.priceImpact, next.priceImpact);
+    if (p.priceImpact > 10 * neighborMax && p.priceImpact > 0.1) {
+      p.flagged = true;
+      p.flagReason = `outlier (neighbor): ${p.priceImpact.toFixed(2)}% vs ${prev.priceImpact.toFixed(2)}%/${next.priceImpact.toFixed(2)}%`;
+      flagged++;
+    }
+  }
+  return flagged;
+}
+
 // Calculate liquidity depth by getting quotes at fixed USD amounts
 export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
   const depthPoints = [];
@@ -18,30 +129,12 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
   // For sell: selling inputToken (e.g., SOL) to get outputToken (e.g., USDC)
   const quoteInputDecimals = isBuy ? outputDecimals : inputDecimals;
   
-  // Fixed USD trade sizes to test (matching DeFiLlama format)
-  // Added more granular sizes in $10M-$50M range for better accuracy, especially for stablecoins
-  // Also added sizes between $1M-$10M to avoid interpolation artifacts and capture real liquidity cliffs
-  const usdTradeSizes = [
-    500,        // $500
-    1000,       // $1K
-    10000,      // $10K
-    100000,     // $100K
-    1000000,    // $1M
-    2000000,    // $2M
-    3000000,    // $3M
-    4000000,    // $4M
-    5000000,    // $5M
-    6000000,    // $6M
-    7000000,    // $7M
-    8000000,    // $8M
-    9000000,    // $9M
-    10000000,   // $10M
-    15000000,   // $15M (added for better interpolation)
-    20000000,   // $20M (added for better interpolation)
-    30000000,   // $30M (added for better interpolation)
-    50000000,   // $50M
-    100000000,  // $100M
-  ];
+  // Adaptive grid: start with just a probe at $1M, then extend the grid based on
+  // the probe's impact (deep / mid / thin / very_thin tier). The for-loop below
+  // iterates by index and re-checks length each step, so pushing to this array
+  // mid-loop is safe.
+  const usdTradeSizes = [PROBE_USD];
+  let gridExtended = false;
   
   // Set a maximum calculation time (120 seconds - increased to allow for $50M and $100M trades)
   const MAX_CALCULATION_TIME = 120000;
@@ -192,9 +285,14 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
   // Only set when binary search finds a maximum (not for successful direct quotes)
   let globalMaxFoundThroughBinarySearch = 0;
   
-  // Now test each USD trade size
-  // Convert each fixed USD amount to the exact token amount needed
-  for (const usdAmount of usdTradeSizes) {
+  // Now test each USD trade size. Indexed loop because usdTradeSizes is mutated
+  // mid-iteration (after the probe at $1M completes, we extend the grid based on
+  // the result tier). The grid-extension hook below runs in a `finally`, so it
+  // fires even if iteration 0's body hit a `continue` or threw.
+  for (let __i = 0; __i < usdTradeSizes.length; __i++) {
+    const usdAmount = usdTradeSizes[__i];
+    const __isProbeIteration = (__i === 0);
+    try {
     // Skip larger trade sizes if we've already found the maximum liquidity through binary search
     // BUT only if the gap is small (< $5M) - for large gaps, still test to avoid missing liquidity cliffs
     // This significantly speeds up tokens with limited liquidity while not missing real cliffs
@@ -330,21 +428,25 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
                 if (inReadable > 0 && outReadable > 0) {
                   const price = outReadable / inReadable;
                   if (price > 0 && price < 1e10) {
-                    const impact = baselinePrice > 0 ? Math.abs(((price - baselinePrice) / baselinePrice) * 100) : 0;
-                    
+                    const { priceImpact: impact, priceImpactSource: impactSource } = computePriceImpact(testQuote, price, baselinePrice);
+
                     depthPoints.push({
                       price,
                       amount: inReadable,
                       outputAmount: outReadable,
                       priceImpact: impact,
+                      priceImpactSource: impactSource,
                       slippage: impact,
                       tradeUsdValue: testAmount,
+                      slippageBpsUsed: testSlippage,
+                      quoteSource: 'overflow_safe',
                       rawInputAmount: inRaw,
                       rawOutputAmount: outRaw,
                     });
-                    
-                    console.log(`   ✅ ${formatUSD(testAmount)}: impact ${impact.toFixed(2)}%`);
-                    logs.push(`   ✅ ${formatUSD(testAmount)}: impact ${impact.toFixed(2)}%`);
+
+                    const impactStr = impact != null ? `${impact.toFixed(2)}%` : 'n/a';
+                    console.log(`   ✅ ${formatUSD(testAmount)}: impact ${impactStr}`);
+                    logs.push(`   ✅ ${formatUSD(testAmount)}: impact ${impactStr}`);
                   }
                 }
               }
@@ -407,20 +509,10 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
       console.log(quoteLog2);
       logs.push(quoteLog1, quoteLog2);
       const quoteStartTime = Date.now();
-      // Use higher slippage for larger trades to allow high price impact
-      // Jupiter's frontend allows up to 100% slippage for finding max liquidity
-      // For $50M+ trades, use 10000 bps (100%) to find true liquidity limits
-      // For $10M+ trades, use 5000 bps (50%) to allow high price impact
-      // For smaller trades, use standard 50 bps (0.5%)
-      let slippageBps = 50;
-      if (usdAmount >= 50000000) {
-        slippageBps = 10000; // 100% slippage for very large trades
-      } else if (usdAmount >= 10000000) {
-        slippageBps = 5000; // 50% slippage for large trades
-      } else if (usdAmount >= 1000000) {
-        slippageBps = 500; // 5% slippage for $1M+ trades
-      }
-      
+      // We're measuring depth, not executing — pass a high slippage tolerance
+      // (100%) so Jupiter never refuses a route just because impact > tolerance.
+      // What we want is whatever-the-best-route-is, even when it's poor.
+      const slippageBps = 10000;
       const quote = await getQuote(quoteInputMint, quoteOutputMint, rawAmount, slippageBps, retryCount);
       
       // Track warnings from quotes
@@ -434,105 +526,32 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
       logs.push(quoteLog3);
 
       if (quote?.outAmount && quote?.inAmount) {
-        // Calculate readable amounts
-        const inputAmountRaw = isBuy ? quote.outAmount : quote.inAmount;
-        const outputAmountRaw = isBuy ? quote.inAmount : quote.outAmount;
-        
-        const inputAmountReadable = parseFloat(inputAmountRaw) / Math.pow(10, inputDecimals);
-        const outputAmountReadable = parseFloat(outputAmountRaw) / Math.pow(10, outputDecimals);
-        
-        // Validate amounts before calculating price
-        if (!isFinite(inputAmountReadable) || inputAmountReadable <= 0) {
-          console.warn(`⚠️ Invalid input amount for ${formatUSD(usdAmount)}: ${inputAmountReadable}`);
+        const unpacked = unpackQuote(quote, isBuy, inputDecimals, outputDecimals);
+        if (!unpacked) {
+          console.warn(`⚠️ Quote unpack failed for ${formatUSD(usdAmount)} (invalid amounts/price)`);
           continue;
         }
-        
-        if (!isFinite(outputAmountReadable) || outputAmountReadable <= 0) {
-          console.warn(`⚠️ Invalid output amount for ${formatUSD(usdAmount)}: ${outputAmountReadable}`);
-          continue;
-        }
-        
-        // Price = output per input
-        const price = outputAmountReadable / inputAmountReadable;
-        
-        // Comprehensive price validation
-        if (!isFinite(price) || price <= 0 || price > 1e10) {
-          console.warn(`⚠️ Invalid price for ${formatUSD(usdAmount)}: ${price}`);
-          continue;
-        }
-        
-        // If we don't have a baseline price yet, use this first successful quote as baseline
+
+        // First successful quote sets the baseline price (used for token-amount math).
         if (!baselinePrice) {
-          baselinePrice = price;
+          baselinePrice = unpacked.price;
           console.log(`✅ Using first successful quote as baseline price: ${baselinePrice.toFixed(6)}`);
         }
-        
-        // Use Jupiter Ultra API's priceImpactPct directly - it matches frontend calculation
-        // Ultra API calculates this using their routing algorithm and matches what users see on Jupiter frontend
-        let priceImpact = 0;
-        let usedJupiterPriceImpact = false;
-        
-        if (quote.priceImpactPct !== undefined && quote.priceImpactPct !== null) {
-          // Ultra API returns priceImpactPct as a decimal (e.g., -0.2652 = -26.52%)
-          // It can be negative for sell orders (negative impact = getting less than expected)
-          // Convert to percentage, preserving sign
-          priceImpact = parseFloat(quote.priceImpactPct) * 100;
-          // Use absolute value for display (we show it as positive percentage)
-          const displayImpact = Math.abs(priceImpact);
-          console.log(`📊 Using Jupiter Ultra API priceImpactPct: ${displayImpact.toFixed(4)}% (raw: ${priceImpact.toFixed(4)}%)`);
-          priceImpact = displayImpact; // Store as positive for consistency
-          usedJupiterPriceImpact = true;
-        } else if (baselinePrice && baselinePrice > 0) {
-          // Fallback: Calculate price impact ourselves if Jupiter's priceImpactPct not available
-          // WARNING: This is less accurate than Jupiter's calculation, especially for stablecoins
-          console.warn(`⚠️ Jupiter priceImpactPct not available, using fallback calculation (may be inaccurate for stablecoins)`);
-          
-          // Calculate expected output based on baseline (spot) price
-          let expectedOutput;
-          
-          if (isBuy) {
-            // Buying tokens with USDC
-            // Input: USDC amount (inputAmountReadable)
-            // Baseline price: tokens per USDC (e.g., 5 tokens per USDC)
-            // Expected output: USDC amount * tokens_per_USDC = tokens we should get
-            expectedOutput = inputAmountReadable * baselinePrice;
-          } else {
-            // Selling tokens to get USDC
-            // Input: token amount (inputAmountReadable)
-            // Baseline price: USDC per token (e.g., 0.2 USDC per token)
-            // Expected output: token amount * USDC_per_token = USDC we should get
-            expectedOutput = inputAmountReadable * baselinePrice;
-          }
-          
-          // Actual output we're getting from the quote
-          const actualOutput = outputAmountReadable;
-          
-          // Price impact = (expected - actual) / expected * 100
-          if (expectedOutput > 0 && actualOutput > 0) {
-            priceImpact = Math.abs((expectedOutput - actualOutput) / expectedOutput) * 100;
-            console.log(`📊 Calculated price impact (fallback): ${priceImpact.toFixed(4)}% (expected: ${formatAmount(expectedOutput)}, actual: ${formatAmount(actualOutput)})`);
-          } else {
-            // Fallback to price-based calculation if amounts are invalid
-            const executionPrice = outputAmountReadable / inputAmountReadable;
-            priceImpact = Math.abs((executionPrice - baselinePrice) / baselinePrice) * 100;
-            console.log(`📊 Price impact (fallback, price-based): ${priceImpact.toFixed(4)}%`);
-          }
+
+        const { priceImpact, priceImpactSource } = computePriceImpact(quote, unpacked.price, baselinePrice);
+        if (priceImpactSource === 'jupiter') {
+          console.log(`📊 priceImpact (jupiter): ${priceImpact.toFixed(4)}%`);
+        } else if (priceImpactSource === 'fallback') {
+          console.warn(`⚠️ priceImpact (fallback): ${priceImpact.toFixed(4)}% — Jupiter priceImpactPct missing for ${formatUSD(usdAmount)}`);
         } else {
-          console.warn(`⚠️ Cannot calculate price impact: no baseline price and no priceImpactPct`);
-          priceImpact = 0;
+          console.warn(`⚠️ priceImpact unavailable for ${formatUSD(usdAmount)} (no Jupiter value, no baseline)`);
         }
-        
-        // Log if we're using fallback for large trades (this could indicate an issue)
-        if (!usedJupiterPriceImpact && usdAmount >= 10000000) {
-          console.warn(`⚠️ WARNING: Large trade (${formatUSD(usdAmount)}) using fallback price impact calculation - may be inaccurate!`);
-        }
-        
-        // Slippage is the same as price impact in this context (no market movement during execution)
-        // In real trading, slippage can include price impact + market movement + MEV
+
+        const { inputAmountRaw, outputAmountRaw, inputAmountReadable, outputAmountReadable, price } = unpacked;
         const slippage = priceImpact;
-        
-        // Validate price impact is reasonable (warn if extreme, but don't skip)
-        if (priceImpact > 1000) {
+
+        // Validate price impact is reasonable (warn if extreme, but don't skip — outlier filter handles it).
+        if (priceImpact != null && priceImpact > 1000) {
           console.warn(`⚠️ Extreme price impact detected: ${priceImpact.toFixed(2)}% for ${formatUSD(usdAmount)}`);
         }
         
@@ -551,17 +570,19 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
 
         depthPoints.push({
           price,
-          amount: inputAmountReadable, // Token amount we actually traded (calculated from USD)
-          // cumulativeLiquidity will be calculated after all points are collected
-          outputAmount: outputAmountReadable, // Token amount we received
-          priceImpact, // Price impact: how much price changes from baseline due to trade size
-          slippage, // Slippage: same as price impact in this context (no market movement)
-          tradeUsdValue, // Fixed USD trade size we tested (this is the key value)
+          amount: inputAmountReadable,
+          outputAmount: outputAmountReadable,
+          priceImpact,
+          priceImpactSource,
+          slippage,
+          tradeUsdValue,
+          slippageBpsUsed: slippageBps,
+          quoteSource: 'main',
           rawInputAmount: inputAmountRaw,
           rawOutputAmount: outputAmountRaw,
         });
-        
-        const successMsg = `✅ ${formatUSD(usdAmount)}: ${formatAmount(inputAmountReadable)} -> ${formatAmount(outputAmountReadable)}, price impact: ${priceImpact.toFixed(2)}%`;
+
+        const successMsg = `✅ ${formatUSD(usdAmount)}: ${formatAmount(inputAmountReadable)} -> ${formatAmount(outputAmountReadable)}, price impact: ${priceImpact != null ? priceImpact.toFixed(2) + '%' : 'n/a'}`;
         console.log(successMsg);
         logs.push(successMsg);
         
@@ -710,8 +731,8 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
                   const price = outputAmountReadable / inputAmountReadable;
                   
                   if (isFinite(price) && price > 0 && price < 1e10) {
-                    const priceImpact = Math.abs(((price - baselinePrice) / baselinePrice) * 100);
-                    
+                    const { priceImpact, priceImpactSource } = computePriceImpact(testQuote, price, baselinePrice);
+
                     // Check if we already have this trade size to avoid duplicates
                     const existingPoint = depthPoints.find(p => Math.abs(p.tradeUsdValue - mid) < 1000);
                     if (!existingPoint) {
@@ -720,13 +741,17 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
                         amount: inputAmountReadable,
                         outputAmount: outputAmountReadable,
                         priceImpact,
+                        priceImpactSource,
                         slippage: priceImpact,
                         tradeUsdValue: mid,
+                        slippageBpsUsed: testSlippageBps,
+                        quoteSource: 'binary',
                         rawInputAmount: inputAmountRaw,
                         rawOutputAmount: outputAmountRaw,
                       });
-                      
-                      const successMsg = `   ✅ Found working amount: ${formatUSD(mid)}, price impact: ${priceImpact.toFixed(2)}%`;
+
+                      const impactStr = priceImpact != null ? `${priceImpact.toFixed(2)}%` : 'n/a';
+                      const successMsg = `   ✅ Found working amount: ${formatUSD(mid)}, price impact: ${impactStr}`;
                       console.log(successMsg);
                       logs.push(successMsg);
                     }
@@ -852,23 +877,27 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
                       const testPrice = testOutputReadable / testInputReadable;
                       
                       if (isFinite(testPrice) && testPrice > 0 && testPrice < 1e10) {
-                        const testPriceImpact = Math.abs(((testPrice - baselinePrice) / baselinePrice) * 100);
-                        
+                        const { priceImpact: testPriceImpact, priceImpactSource: testImpactSource } = computePriceImpact(testQuote, testPrice, baselinePrice);
+
                         depthPoints.push({
                           price: testPrice,
                           amount: testInputReadable,
                           outputAmount: testOutputReadable,
                           priceImpact: testPriceImpact,
+                          priceImpactSource: testImpactSource,
                           slippage: testPriceImpact,
                           tradeUsdValue: mid,
+                          slippageBpsUsed: testSlippageBps,
+                          quoteSource: 'binary_up',
                           rawInputAmount: testInputRaw,
                           rawOutputAmount: testOutputRaw,
                         });
-                        
-                        const upwardSuccessMsg = `   ✅ Found working amount: ${formatUSD(mid)}, price impact: ${testPriceImpact.toFixed(2)}%`;
+
+                        const impactStr = testPriceImpact != null ? `${testPriceImpact.toFixed(2)}%` : 'n/a';
+                        const upwardSuccessMsg = `   ✅ Found working amount: ${formatUSD(mid)}, price impact: ${impactStr}`;
                         console.log(upwardSuccessMsg);
                         logs.push(upwardSuccessMsg);
-                        
+
                         bestAmount = mid;
                         low = mid; // This amount works, try higher
                       } else {
@@ -986,8 +1015,114 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
       });
     }
   }
+    } finally {
+      if (__isProbeIteration && !gridExtended) {
+        const probePoint = depthPoints.find(p => p.tradeUsdValue === PROBE_USD);
+        const probeImpact = probePoint?.priceImpact;
+        const tier = pickTier(probeImpact);
+        const newSizes = TIER_GRIDS[tier].filter(s => !usdTradeSizes.includes(s));
+        usdTradeSizes.push(...newSizes);
+        gridExtended = true;
+        const tierMsg = `📊 Tier: ${tier} (probe ${probePoint && probeImpact != null ? probeImpact.toFixed(4) + '%' : 'failed'}). Extending grid with ${newSizes.length} sizes: ${newSizes.map(formatUSD).join(', ')}`;
+        console.log(tierMsg);
+        logs.push(tierMsg);
+      }
+    }
   } // End of for loop over usdTradeSizes
-  
+
+  // ── Cliff-refinement pass ─────────────────────────────────────────────
+  // The adaptive grid samples 6 sizes per token, sized to the token's depth tier.
+  // For tokens whose real impact-cliff lands BETWEEN two adjacent sampled sizes
+  // (e.g. PYUSD: $5M=0.02%, $20M=44% — the 15% threshold lives at ~$10–13M but
+  // we have no data point there), the grid alone gives a coarse picture. Insert
+  // up to 2 binary-search probes per cliff so the chart, table, and the
+  // max-at-X% interpolation all see real measurements at the threshold.
+  const TARGET_THRESHOLD_PCT = 15;       // cliff target (matches default UI threshold)
+  const MAX_PROBES_PER_GAP = 2;
+  const MIN_GAP_RATIO = 2;               // only refine if the size gap is ≥ 2× wide
+  {
+    const cleanSorted = depthPoints
+      .filter(p => !p.flagged && p.priceImpact != null && Number.isFinite(p.priceImpact))
+      .sort((a, b) => a.tradeUsdValue - b.tradeUsdValue);
+
+    const refineQuoteInputMint = isBuy ? outputMint : inputMint;
+    const refineQuoteOutputMint = isBuy ? inputMint : outputMint;
+
+    for (let i = 0; i < cleanSorted.length - 1; i++) {
+      const lo = cleanSorted[i];
+      const hi = cleanSorted[i + 1];
+      // Only refine when the cliff actually crosses the target threshold.
+      if (lo.priceImpact >= TARGET_THRESHOLD_PCT) continue;
+      if (hi.priceImpact <= TARGET_THRESHOLD_PCT) continue;
+      // And only when the size gap is wide enough to be worth a probe.
+      if (hi.tradeUsdValue / lo.tradeUsdValue < MIN_GAP_RATIO) continue;
+
+      let low = lo.tradeUsdValue;
+      let high = hi.tradeUsdValue;
+      const refineMsg = `🎯 Cliff between ${formatUSD(low)} (${lo.priceImpact.toFixed(2)}%) and ${formatUSD(high)} (${hi.priceImpact.toFixed(2)}%) — refining to find ${TARGET_THRESHOLD_PCT}% threshold`;
+      console.log(refineMsg);
+      logs.push(refineMsg);
+
+      for (let probe = 0; probe < MAX_PROBES_PER_GAP; probe++) {
+        // Geometric mean — log-uniform spacing matches how depth curves behave.
+        const mid = Math.round(Math.sqrt(low * high));
+        // Skip if we'd land on top of an existing sampled size.
+        if (depthPoints.some(p => Math.abs(p.tradeUsdValue - mid) < mid * 0.05)) break;
+        if (mid <= 0 || !Number.isFinite(mid)) break;
+
+        const tokenAmount = isBuy ? mid : (baselinePrice && baselinePrice > 0 ? mid / baselinePrice : mid);
+        const rawAmount = Math.floor(tokenAmount * Math.pow(10, quoteInputDecimals));
+        if (rawAmount <= 0 || rawAmount > Number.MAX_SAFE_INTEGER) break;
+
+        try {
+          const refineQuote = await getQuote(refineQuoteInputMint, refineQuoteOutputMint, rawAmount, 500, 2);
+          if (refineQuote?.warning && !warnings.includes(refineQuote.warning)) {
+            warnings.push(refineQuote.warning);
+          }
+          const unpacked = unpackQuote(refineQuote, isBuy, inputDecimals, outputDecimals);
+          if (!unpacked) {
+            // Quote came back malformed — narrow the bracket toward the bad side and try again.
+            high = mid;
+            continue;
+          }
+          const { priceImpact, priceImpactSource } = computePriceImpact(refineQuote, unpacked.price, baselinePrice);
+
+          depthPoints.push({
+            price: unpacked.price,
+            amount: unpacked.inputAmountReadable,
+            outputAmount: unpacked.outputAmountReadable,
+            priceImpact,
+            priceImpactSource,
+            slippage: priceImpact,
+            tradeUsdValue: mid,
+            slippageBpsUsed: 500,
+            requoted: false,
+            quoteSource: 'cliff_refine',
+            rawInputAmount: unpacked.inputAmountRaw,
+            rawOutputAmount: unpacked.outputAmountRaw,
+          });
+
+          const okMsg = `   ✅ Refine probe ${formatUSD(mid)}: impact ${priceImpact != null ? priceImpact.toFixed(2) + '%' : 'n/a'}`;
+          console.log(okMsg);
+          logs.push(okMsg);
+
+          // Narrow the bracket and probe again if needed.
+          if (priceImpact != null && priceImpact < TARGET_THRESHOLD_PCT) {
+            low = mid;
+          } else {
+            high = mid;
+          }
+        } catch (err) {
+          const errMsg = `   ⚠️ Refine probe ${formatUSD(mid)} errored: ${err.message}`;
+          console.warn(errMsg);
+          logs.push(errMsg);
+          high = mid;
+        }
+      }
+    }
+  }
+  // ── End cliff-refinement pass ─────────────────────────────────────────
+
   // Log final status with detailed breakdown
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
   console.log(`📊 CALCULATION COMPLETE`);
@@ -1031,47 +1166,34 @@ export async function calculateLiquidityDepth(inputMint, outputMint, isBuy) {
   const endTime = Date.now();
   const totalTime = (endTime - calculationStartTime) / 1000;
   
-  // Calculate cumulative liquidity (sum of all previous trades + current)
-  // Sort by trade size to ensure proper cumulative calculation
+  // Sort by trade size so neighbor-comparison heuristics line up.
   depthPoints.sort((a, b) => a.tradeUsdValue - b.tradeUsdValue);
-  
-  let cumulativeAmount = 0;
-  let cumulativeOutputAmount = 0;
-  
-  depthPoints.forEach((point, index) => {
-    // Validate data before adding to cumulative
-    if (point.amount > 0 && point.price > 0 && isFinite(point.price) && isFinite(point.amount)) {
-      cumulativeAmount += point.amount;
-      cumulativeOutputAmount += point.outputAmount;
-      
-      point.cumulativeLiquidity = cumulativeAmount;
-      point.cumulativeOutputLiquidity = cumulativeOutputAmount;
-    } else {
-      // If invalid, use previous cumulative value
-      point.cumulativeLiquidity = index > 0 ? depthPoints[index - 1].cumulativeLiquidity : 0;
-      point.cumulativeOutputLiquidity = index > 0 ? depthPoints[index - 1].cumulativeOutputLiquidity : 0;
-      console.warn(`⚠️ Invalid data point at index ${index}, using previous cumulative value`);
+
+  // Sanity-check each point in isolation (extreme values, bad prices).
+  depthPoints.forEach((point) => {
+    if (point.priceImpact != null && point.priceImpact > 1000) {
+      console.warn(`⚠️ Extreme price impact: ${point.priceImpact.toFixed(2)}% for ${formatUSD(point.tradeUsdValue)}`);
     }
-    
-    // Additional validation: check for extreme values
-    const priceImpact = point.priceImpact !== undefined ? point.priceImpact : point.slippage;
-    if (priceImpact > 1000) {
-      console.warn(`⚠️ Extreme price impact detected: ${priceImpact.toFixed(2)}% for ${formatUSD(point.tradeUsdValue)}`);
-    }
-    
     if (point.price <= 0 || !isFinite(point.price) || point.price > 1e10) {
-      console.warn(`⚠️ Invalid price detected: ${point.price} for ${formatUSD(point.tradeUsdValue)}`);
+      console.warn(`⚠️ Invalid price: ${point.price} for ${formatUSD(point.tradeUsdValue)}`);
     }
   });
-  
+
+  // Flag outliers (e.g. Jupiter Ultra returning a junk route at one specific size).
+  // We don't drop them — keeps the raw data forensically intact — but downstream
+  // consumers (scheduler, history endpoint) skip flagged points when computing metrics.
+  const flaggedCount = flagOutliers(depthPoints);
+  if (flaggedCount > 0) {
+    console.warn(`⚠️ Flagged ${flaggedCount} outlier point(s):`);
+    for (const p of depthPoints) {
+      if (p.flagged) console.warn(`   ${formatUSD(p.tradeUsdValue)} — ${p.flagReason}`);
+    }
+  }
+
   if (totalTime >= MAX_CALCULATION_TIME / 1000) {
     console.warn(`⏱️ Calculation reached time limit (${(MAX_CALCULATION_TIME / 1000).toFixed(0)}s). Returning ${depthPoints.length} points collected.`);
   } else {
-    console.log(`\n✅ Liquidity depth calculation finished in ${totalTime.toFixed(2)} seconds. Collected ${depthPoints.length} points.`);
-    if (depthPoints.length > 0) {
-      const maxCumulative = depthPoints[depthPoints.length - 1].cumulativeLiquidity;
-      console.log(`📊 Maximum cumulative liquidity: ${formatAmount(maxCumulative)} tokens`);
-    }
+    console.log(`\n✅ Liquidity depth calculation finished in ${totalTime.toFixed(2)} seconds. Collected ${depthPoints.length} points (${flaggedCount} flagged).`);
   }
   
   // Return both depth points and debug info

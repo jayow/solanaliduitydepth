@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import LiquidityDepthChart from './components/LiquidityDepthChart';
 import LiquidityDepthTable from './components/LiquidityDepthTable';
+import LiquidityHistoryChart from './components/LiquidityHistoryChart';
 import SidebarPanel from './components/SidebarPanel';
 import './App.css';
 
@@ -19,6 +20,7 @@ function App() {
   const [error, setError] = useState(null);
   const [warning, setWarning] = useState(null); // Warning message from API
   const [viewMode, setViewMode] = useState('chart'); // 'table' or 'chart'
+  const [topTab, setTopTab] = useState('live'); // 'live' or 'history'
   const [jupiterStatus, setJupiterStatus] = useState(null); // 'checking', 'connected', 'error'
   const [statusMessage, setStatusMessage] = useState('');
   const [elapsedTime, setElapsedTime] = useState(0); // Time elapsed in seconds
@@ -255,7 +257,24 @@ function App() {
       </header>
 
       <main className="app-main">
-        {inputToken && outputToken ? (
+        <div className="top-tabs">
+          <button
+            className={`top-tab-btn ${topTab === 'live' ? 'active' : ''}`}
+            onClick={() => setTopTab('live')}
+          >
+            Live Depth
+          </button>
+          <button
+            className={`top-tab-btn ${topTab === 'history' ? 'active' : ''}`}
+            onClick={() => setTopTab('history')}
+          >
+            History
+          </button>
+        </div>
+
+        {topTab === 'history' ? (
+          <LiquidityHistoryChart />
+        ) : inputToken && outputToken ? (
               <div className="main-content-layout">
                 <SidebarPanel
                   inputToken={inputToken}

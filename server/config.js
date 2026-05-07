@@ -9,24 +9,23 @@ import { dirname, join } from 'path';
 
 // Only load .env file if not in Vercel environment
 if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
-  // Load .env from root directory (parent of server directory) or server directory
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
-  const rootEnvPath = join(__dirname, '..', '.env');
   const serverEnvPath = join(__dirname, '.env');
+  const rootEnvPath = join(__dirname, '..', '.env');
 
-  // Try loading from server directory first (more reliable), then root as fallback
-  let result = dotenv.config({ path: serverEnvPath });
-  if (result.error) {
-    // Fallback: try loading from root directory
-    result = dotenv.config({ path: rootEnvPath });
-    if (result.error) {
-      console.warn(`⚠️  Could not load .env from ${serverEnvPath} or ${rootEnvPath}:`, result.error.message);
-    } else {
-      console.log(`✅ Loaded .env from ${rootEnvPath}`);
-    }
+  // Load both files. dotenv won't override already-set vars, so the first to load
+  // wins for conflicts. Server takes precedence; root fills in anything missing
+  // (e.g. SUPABASE_* lives in the root .env).
+  const loaded = [];
+  for (const path of [serverEnvPath, rootEnvPath]) {
+    const result = dotenv.config({ path });
+    if (!result.error) loaded.push(path);
+  }
+  if (loaded.length === 0) {
+    console.warn(`⚠️  Could not load .env from ${serverEnvPath} or ${rootEnvPath}`);
   } else {
-    console.log(`✅ Loaded .env from ${serverEnvPath}`);
+    console.log(`✅ Loaded .env from ${loaded.join(' + ')}`);
   }
 }
 
@@ -71,7 +70,11 @@ if (!JUPITER_API_KEY) {
   console.log(`✅ JUPITER_API_KEY loaded: ${JUPITER_API_KEY.slice(0, 8)}...`);
 }
 
-export const JUPITER_QUOTE_URL = 'https://api.jup.ag/swap/v1/quote';
+// We use the free `lite-api.jup.ag` Standard quote endpoint for depth measurement.
+// `api.jup.ag` is the paid Standard tier and rejects our (Ultra-only) API key with 401.
+// The lite endpoint accepts requests with or without a key; passing the key is
+// harmless and may improve treatment in some cases.
+export const JUPITER_QUOTE_URL = 'https://lite-api.jup.ag/swap/v1/quote';
 export const JUPITER_ULTRA_API_URL = 'https://ultra-api.jup.ag/order';
 export const JUPITER_TOKEN_URL = 'https://api.jup.ag/tokens/v1/all';
 
