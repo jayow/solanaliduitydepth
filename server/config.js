@@ -70,12 +70,28 @@ if (!JUPITER_API_KEY) {
   console.log(`✅ JUPITER_API_KEY loaded: ${JUPITER_API_KEY.slice(0, 8)}...`);
 }
 
-// We use the free `lite-api.jup.ag` Standard quote endpoint for depth measurement.
-// `api.jup.ag` is the paid Standard tier and rejects our (Ultra-only) API key with 401.
-// The lite endpoint accepts requests with or without a key; passing the key is
-// harmless and may improve treatment in some cases.
-export const JUPITER_QUOTE_URL = 'https://lite-api.jup.ag/swap/v1/quote';
+// === Jupiter API endpoints ===
+//
+// Jupiter consolidated Ultra (`ultra-api.jup.ag/order`) and Metis
+// (`api.jup.ag/swap/v1/quote`) into a unified Swap V2 endpoint at
+// `api.jup.ag/swap/v2/order`. Same request/response shape — including the
+// `excludeRouters`, `router`, `swapType`, and `priceImpactPct` fields.
+//
+// We hold two API keys:
+//   - JUPITER_SWAP_V2_API_KEY (`jup_api` env var): free Swap V2 key, the
+//     future-aligned endpoint. Quote-rate is restrictive at the free tier.
+//   - JUPITER_API_KEY: legacy Ultra key, paid tier with comfortable
+//     headroom. Still working; "remain available" per Jupiter's changelog.
+//
+// Strategy in quoteService.js: try V2 first (future-aligned), fall back to
+// Ultra on 429. Both endpoints accept identical params/responses, so code
+// paths downstream don't care which one served any given quote.
+export const JUPITER_QUOTE_URL = 'https://lite-api.jup.ag/swap/v1/quote'; // legacy V1 (unused)
+export const JUPITER_SWAP_V2_URL = 'https://api.jup.ag/swap/v2/order';
 export const JUPITER_ULTRA_API_URL = 'https://ultra-api.jup.ag/order';
+
+// Free V2 key (separate from the paid Ultra key)
+export const JUPITER_SWAP_V2_API_KEY = process.env.jup_api || process.env.JUPITER_SWAP_V2_API_KEY;
 export const JUPITER_TOKEN_URL = 'https://api.jup.ag/tokens/v1/all';
 
 // USD* mint address

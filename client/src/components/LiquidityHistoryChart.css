@@ -42,11 +42,18 @@
   color: #e5e7eb;
 }
 
-.history-token-btn.active,
+/* Range / Threshold / Basket / Peg buttons: filled blue when active. */
 .history-range-btn.active {
   background: #3b82f6;
   border-color: #3b82f6;
   color: white;
+}
+
+/* Token chips: outlined treatment when active. Inline style adds the
+   per-token border + text color so each token reads in its own hue but
+   without dominating the dark background. */
+.history-token-btn.active {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .history-token-meta {
@@ -125,4 +132,137 @@
   height: 8px;
   border-radius: 999px;
   background: #3f3f46;
+}
+
+/* Bulk all/none toggle. Visually subdued so it doesn't compete with the
+   per-token chips it sits next to. */
+.history-token-bulk {
+  background: transparent;
+  border: 1px dashed #3f3f46;
+  color: #9aa4b2;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.history-token-bulk:hover {
+  border-color: #6b7280;
+  color: #e5e7eb;
+}
+
+.history-token-warn {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.85;
+  cursor: help;
+}
+
+.history-health-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: help;
+  border: 1px solid;
+}
+
+.history-health-badge.ok {
+  color: #4eaf7e;
+  border-color: rgba(78, 175, 126, 0.35);
+  background: rgba(78, 175, 126, 0.08);
+}
+
+.history-health-badge.warn {
+  color: #c79e3f;
+  border-color: rgba(199, 158, 63, 0.45);
+  background: rgba(199, 158, 63, 0.10);
+}
+
+.history-faq {
+  margin-top: 8px;
+  background: #0f1419;
+  border: 1px solid #2a2b30;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.history-faq summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #e5e7eb;
+  font-size: 13px;
+  padding: 4px 0;
+  user-select: none;
+  list-style: none;
+}
+
+.history-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.history-faq summary::before {
+  content: '▶ ';
+  font-size: 10px;
+  margin-right: 6px;
+  display: inline-block;
+  transition: transform 0.15s ease;
+  color: #9aa4b2;
+}
+
+.history-faq[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.history-faq-body {
+  padding: 12px 0 4px 0;
+  border-top: 1px solid #2a2b30;
+  margin-top: 8px;
+}
+
+.history-faq-body h4 {
+  margin: 16px 0 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e5e7eb;
+}
+
+.history-faq-body h4:first-child {
+  margin-top: 0;
+}
+
+.history-faq-body p {
+  margin: 0 0 8px 0;
+  color: #b8c0cc;
+}
+
+.history-faq-body ul {
+  margin: 4px 0 10px 0;
+  padding-left: 20px;
+  color: #b8c0cc;
+}
+
+.history-faq-body ul li {
+  margin: 4px 0;
+}
+
+.history-faq-body em {
+  font-style: italic;
+  color: #cbd5e1;
+}
+
+.history-faq-body strong {
+  color: #e5e7eb;
 }

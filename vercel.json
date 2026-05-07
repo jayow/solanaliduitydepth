@@ -4,10 +4,6 @@
   "outputDirectory": "client/dist",
   "rewrites": [
     {
-      "source": "/api/cron/:path*",
-      "destination": "/api/cron/liquidity-snapshot"
-    },
-    {
       "source": "/api/:path*",
       "destination": "/api"
     },
@@ -19,19 +15,38 @@
   "functions": {
     "api/cron/liquidity-snapshot.js": {
       "maxDuration": 60
+    },
+    "api/cron/reconciliation.js": {
+      "maxDuration": 90
     }
   },
   "crons": [
-    { "path": "/api/cron/liquidity-snapshot?batch=0&size=1", "schedule": "0 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=1&size=1", "schedule": "3 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=2&size=1", "schedule": "6 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=3&size=1", "schedule": "9 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=4&size=1", "schedule": "12 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=5&size=1", "schedule": "15 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=6&size=1", "schedule": "18 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=7&size=1", "schedule": "21 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=8&size=1", "schedule": "24 * * * *" },
-    { "path": "/api/cron/liquidity-snapshot?batch=9&size=1", "schedule": "27 * * * *" }
+    { "path": "/api/cron/liquidity-snapshot?batch=0&size=1",  "schedule": "0 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=1&size=1",  "schedule": "3 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=2&size=1",  "schedule": "6 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=3&size=1",  "schedule": "9 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=4&size=1",  "schedule": "12 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=5&size=1",  "schedule": "15 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=6&size=1",  "schedule": "18 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=7&size=1",  "schedule": "21 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=8&size=1",  "schedule": "24 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=9&size=1",  "schedule": "27 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=10&size=1", "schedule": "30 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=11&size=1", "schedule": "33 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=12&size=1", "schedule": "36 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=13&size=1", "schedule": "39 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=14&size=1", "schedule": "42 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=15&size=1", "schedule": "45 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=16&size=1", "schedule": "48 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=17&size=1", "schedule": "51 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=18&size=1", "schedule": "54 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=19&size=1", "schedule": "57 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=20&size=1", "schedule": "1 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=21&size=1", "schedule": "4 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=22&size=1", "schedule": "7 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=23&size=1", "schedule": "10 * * * *" },
+    { "path": "/api/cron/liquidity-snapshot?batch=24&size=1", "schedule": "13 * * * *" },
+    { "path": "/api/cron/reconciliation",                     "schedule": "55 * * * *" }
   ],
   "env": {
     "NODE_TLS_REJECT_UNAUTHORIZED": "0"

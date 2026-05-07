@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getSnapshotsByTokenInRange, getSnapshotsForTokensInRange } from '../services/supabase.js';
-import { KNOWN_TOKENS, STABLECOINS } from '../config/knownTokens.js';
+import { KNOWN_TOKENS, STABLECOINS, BASKETS } from '../config/knownTokens.js';
 
 const router = Router();
 
@@ -112,6 +112,57 @@ router.get('/', async (req, res) => {
   }
 });
 
+// GET /api/history/health
+// Returns the freshness of every tracked token's most-recent snapshot. Lets the
+// UI surface a "data fresh" / "N tokens stale" indicator without users having
+// to mouse-hover every line on the chart. Also serves as a no-auth probe for
+// the watchdog cron's success state.
+router.get('/health', async (req, res) => {
+  try {
+    const STALE_THRESHOLD_MIN = 90; // tokens older than this count as stale
+    const toIso = new Date().toISOString();
+    const fromIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    const allMints = KNOWN_TOKENS.map(t => t.mint);
+    const rows = await getSnapshotsForTokensInRange(allMints, fromIso, toIso);
+
+    // Latest snapshot per token (rows are sorted ascending by snapshot_time).
+    const latestByMint = new Map();
+    for (const r of rows) {
+      const prev = latestByMint.get(r.token_mint);
+      if (!prev || prev.snapshot_time < r.snapshot_time) {
+        latestByMint.set(r.token_mint, r);
+      }
+    }
+
+    const now = Date.now();
+    const tokens = KNOWN_TOKENS.map(t => {
+      const latest = latestByMint.get(t.mint);
+      if (!latest) {
+        return { symbol: t.symbol, status: 'never', lastSnapshotTime: null, ageMinutes: null };
+      }
+      const age = (now - new Date(latest.snapshot_time).getTime()) / 60000;
+      return {
+        symbol: t.symbol,
+        lastSnapshotTime: latest.snapshot_time,
+        status: latest.status,
+        ageMinutes: Math.round(age),
+      };
+    });
+
+    const stale = tokens.filter(t => t.ageMinutes == null || t.ageMinutes > STALE_THRESHOLD_MIN);
+    res.json({
+      healthy: stale.length === 0,
+      staleCount: stale.length,
+      staleSymbols: stale.map(t => t.symbol),
+      staleThresholdMinutes: STALE_THRESHOLD_MIN,
+      tokens,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/history/comparison?days=30&threshold=15
 // Returns one time-series per token of the cross-token comparison metric:
 // "max trade size (USD) at <= threshold% price impact". Computed by interpolating
@@ -121,12 +172,28 @@ router.get('/comparison', async (req, res) => {
   try {
     const days = Math.min(Math.max(parseInt(req.query.days || '30', 10), 1), 365);
     const threshold = Math.min(Math.max(parseFloat(req.query.threshold || '15'), 0.01), 100);
+    // Optional filter params. `basket` selects which named basket to return;
+    // `peg` filters by pegCurrency ('USD' or comma-separated list, or 'foreign'
+    // as shorthand for everything-not-USD). Defaults: tvl_top20 + USD-only.
+    const basket = (req.query.basket || 'tvl_top20').toString();
+    const pegParam = (req.query.peg || 'USD').toString();
+
+    const candidates = STABLECOINS
+      .filter(t => !basket || basket === 'all' || (t.baskets || []).includes(basket))
+      .filter(t => {
+        if (pegParam === 'all') return true;
+        if (pegParam === 'foreign') return t.pegCurrency !== 'USD';
+        const allowed = pegParam.split(',').map(s => s.trim().toUpperCase());
+        return allowed.includes((t.pegCurrency || 'USD').toUpperCase());
+      });
 
     const toIso = new Date().toISOString();
     const fromIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
-    const tokenMints = STABLECOINS.map(t => t.mint);
-    const rows = await getSnapshotsForTokensInRange(tokenMints, fromIso, toIso);
+    const tokenMints = candidates.map(t => t.mint);
+    const rows = tokenMints.length > 0
+      ? await getSnapshotsForTokensInRange(tokenMints, fromIso, toIso)
+      : [];
 
     const byMint = new Map();
     for (const r of rows) {
@@ -141,15 +208,22 @@ router.get('/comparison', async (req, res) => {
       byMint.get(r.token_mint).push(point);
     }
 
-    const tokens = STABLECOINS.map(token => ({
+    const tokens = candidates.map(token => ({
       symbol: token.symbol,
       mint: token.mint,
       name: token.name,
       category: token.category,
+      pegCurrency: token.pegCurrency || 'USD',
+      baskets: token.baskets || [],
+      notes: token.notes || null,
       series: byMint.get(token.mint) || [],
     }));
 
-    res.json({ threshold, days, tokens });
+    res.json({
+      threshold, days, basket, peg: pegParam,
+      availableBaskets: BASKETS,
+      tokens,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
